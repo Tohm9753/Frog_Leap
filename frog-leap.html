@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Frog Leap</title>
+<style>
+  :root{
+    --sky-top:#2b1d4e;
+    --sky-mid:#5a3a7a;
+    --sky-low:#c8657a;
+    --water:#1a2a4a;
+    --water-lo:#0d1830;
+    --lily:#2e7d52;
+    --lily-edge:#1b4f33;
+    --frog:#7fd66b;
+    --frog-dk:#4ea83f;
+    --charge:#ffd166;
+    --ink:#f4ecd8;
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  html,body{height:100%;background:#0d1830;overflow:hidden;
+    font-family:"Hiragino Mincho ProN","Yu Mincho",serif;}
+  #wrap{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;gap:14px}
+  canvas{background:#0d1830;border-radius:6px;box-shadow:0 20px 60px rgba(0,0,0,.6);
+    image-rendering:auto;touch-action:none}
+  #hint{color:#bba9c9;font-size:13px;letter-spacing:.18em;text-align:center;
+    font-family:system-ui,sans-serif}
+  #hint b{color:var(--charge)}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="c" width="720" height="480"></canvas>
+  <div id="hint">SPACE / タップ を <b>長く押すほど遠く跳ぶ</b> ── 離すと跳躍</div>
+</div>
+<script>
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+const W = cv.width, H = cv.height;
+const WATER_Y = 360;          // 水面の高さ
+const G = 0.55;               // 重力
+const CHARGE_RATE = 0.022;    // チャージ速度（per frame, 往復）
+const VX_MIN = 3.2, VX_MAX = 9.5;   // チャージ0→1 の水平初速
+const VY_MIN = 9, VY_MAX = 16;      // チャージ0→1 の垂直初速
+
+let frog, lilies, camX, charge, chargeDir, charging, state, score, best=0, shake=0;
+
+function rnd(a,b){ return a + Math.random()*(b-a); }
+
+// 蓮の葉を1枚生成（前の葉の右端から間隔をあけて）
+function makeLily(prevRight){
+  const gap = rnd(70, 165);
+  const w   = rnd(70, 120);
+  const x   = prevRight + gap;
+  return { x, w, y: WATER_Y, sink:0 };
+}
+
+function reset(){
+  lilies = [];
+  // 最初の足場（広め・固定）
+  lilies.push({ x: 60, w: 130, y: WATER_Y, sink:0 });
+  for(let i=0;i<6;i++) lilies.push(makeLily(lilies[lilies.length-1].x + lilies[lilies.length-1].w));
+  frog = { x: 120, y: WATER_Y, vx:0, vy:0, onLily:lilies[0], r:13, squash:0, dir:1 };
+  camX = 0; charge = 0; chargeDir = 1; charging = false; state='ready'; score = 0; shake=0;
+}
+reset();
+
+function press(){
+  if(state==='dead'){ reset(); return; }
+  if(state==='ready' && frog.onLily){ charging = true; charge = 0; chargeDir = 1; }
+}
+function release(){
+  if(state==='ready' && charging && frog.onLily){
+    const t = charge;                        // 0..1
+    frog.vx = VX_MIN + t*(VX_MAX-VX_MIN);
+    frog.vy = -(VY_MIN + t*(VY_MAX-VY_MIN));
+    frog.onLily = null;
+    state = 'air';
+    charging = false; charge = 0;
+    frog.squash = -0.4;                      // 伸び
+  }
+}
+
+addEventListener('keydown', e=>{ if(e.code==='Space'){ e.preventDefault(); if(!e.repeat) press(); }});
+addEventListener('keyup',   e=>{ if(e.code==='Space'){ e.preventDefault(); release(); }});
+cv.addEventListener('pointerdown', e=>{ e.preventDefault(); press(); });
+cv.addEventListener('pointerup',   e=>{ e.preventDefault(); release(); });
+
+function update(){
+  if(charging){
+    charge += CHARGE_RATE * chargeDir;       // 0↔1 を往復
+    if(charge >= 1){ charge = 1; chargeDir = -1; }
+    if(charge <= 0){ charge = 0; chargeDir =  1; }
+    frog.squash = 0.25 * charge;             // チャージで沈み込む
+  }
+
+  if(state==='air'){
+    frog.x += frog.vx;
+    frog.y += frog.vy;
+    frog.vy += G;
+    frog.squash *= 0.9;
+
+    // 落下中のみ着地判定
+    if(frog.vy > 0){
+      for(const L of lilies){
+        if(frog.x > L.x && frog.x < L.x+L.w && frog.y >= L.y && frog.y < L.y+22){
+          frog.y = L.y; frog.vy = 0; frog.vx = 0;
+          frog.onLily = L; state='ready';
+          frog.squash = 0.5;                 // 着地のつぶれ
+          L.sink = 8;                        // 葉が少し沈む
+          score++; if(score>best) best=score;
+          shake = 4;
+          break;
+        }
+      }
+    }
+    // 水に着水＝死
+    if(state==='air' && frog.y > WATER_Y+12){
+      state='dead'; shake=10;
+    }
+  }
+
+  // カメラはカエルを左1/3に置く
+  const target = frog.x - W*0.33;
+  camX += (target - camX) * 0.12;
+  if(camX<0) camX=0;
+
+  // 葉の沈み戻り
+  for(const L of lilies) L.sink *= 0.85;
+  // 前方を画面外の先まで常に埋める（何枚飛び越えても枯渇しない）
+  while(lilies[lilies.length-1].x < camX + W + 220){
+    const last = lilies[lilies.length-1];
+    lilies.push(makeLily(last.x + last.w));
+  }
+  // 画面外（左）の葉を掃除
+  lilies = lilies.filter(L => L.x + L.w > camX - 40);
+
+  if(shake>0) shake*=0.85;
+}
+
+function drawFrog(x,y){
+  const sq = frog.squash;
+  const w = frog.r*(1+sq), h = frog.r*(1-sq);
+  ctx.save();
+  ctx.translate(x, y);
+  // 体
+  ctx.fillStyle = getCSS('--frog');
+  ctx.beginPath(); ctx.ellipse(0,-h, w, h, 0, 0, Math.PI*2); ctx.fill();
+  // 後脚
+  ctx.fillStyle = getCSS('--frog-dk');
+  ctx.beginPath(); ctx.ellipse(-w*0.7,-h*0.3, w*0.4, h*0.3, 0,0,Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse( w*0.7,-h*0.3, w*0.4, h*0.3, 0,0,Math.PI*2); ctx.fill();
+  // 目
+  ctx.fillStyle='#fff';
+  ctx.beginPath(); ctx.arc(-w*0.4,-h*1.5, 4,0,Math.PI*2);
+  ctx.arc( w*0.4,-h*1.5, 4,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle='#10221a';
+  ctx.beginPath(); ctx.arc(-w*0.4,-h*1.5, 2,0,Math.PI*2);
+  ctx.arc( w*0.4,-h*1.5, 2,0,Math.PI*2); ctx.fill();
+  ctx.restore();
+}
+
+function getCSS(v){ return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+
+function render(){
+  ctx.clearRect(0,0,W,H);
+  const sx = (Math.random()-.5)*shake, sy=(Math.random()-.5)*shake;
+  ctx.save(); ctx.translate(sx,sy);
+
+  // 空
+  const g = ctx.createLinearGradient(0,0,0,WATER_Y);
+  g.addColorStop(0, getCSS('--sky-top'));
+  g.addColorStop(.55, getCSS('--sky-mid'));
+  g.addColorStop(1, getCSS('--sky-low'));
+  ctx.fillStyle=g; ctx.fillRect(0,0,W,WATER_Y);
+  // 月
+  ctx.fillStyle='rgba(255,245,220,.9)';
+  ctx.beginPath(); ctx.arc(W-90,70,34,0,Math.PI*2); ctx.fill();
+
+  // 水
+  const wg = ctx.createLinearGradient(0,WATER_Y,0,H);
+  wg.addColorStop(0, getCSS('--water'));
+  wg.addColorStop(1, getCSS('--water-lo'));
+  ctx.fillStyle=wg; ctx.fillRect(0,WATER_Y,W,H-WATER_Y);
+  // 水面のゆらぎ
+  ctx.strokeStyle='rgba(255,255,255,.06)'; ctx.lineWidth=1;
+  for(let i=0;i<4;i++){ const yy=WATER_Y+10+i*22;
+    ctx.beginPath(); ctx.moveTo(0,yy); ctx.lineTo(W,yy); ctx.stroke(); }
+
+  ctx.save();
+  ctx.translate(-camX, 0);
+
+  // 蓮の葉
+  for(const L of lilies){
+    const y = L.y + L.sink;
+    ctx.fillStyle = getCSS('--lily-edge');
+    ctx.beginPath(); ctx.ellipse(L.x+L.w/2, y+8, L.w/2, 11, 0,0,Math.PI*2); ctx.fill();
+    ctx.fillStyle = getCSS('--lily');
+    ctx.beginPath(); ctx.ellipse(L.x+L.w/2, y+2, L.w/2, 9, 0,0,Math.PI*2); ctx.fill();
+    // 切れ込み
+    ctx.strokeStyle = getCSS('--lily-edge'); ctx.lineWidth=2;
+    ctx.beginPath(); ctx.moveTo(L.x+L.w/2, y+2); ctx.lineTo(L.x+L.w/2+14, y-6); ctx.stroke();
+  }
+
+  // カエル
+  drawFrog(frog.x, frog.y);
+  ctx.restore();
+  ctx.restore();
+
+  // ── UI ──
+  ctx.fillStyle=getCSS('--ink');
+  ctx.font='20px "Hiragino Mincho ProN",serif';
+  ctx.textAlign='left';
+  ctx.fillText('渡った数  '+score, 20, 34);
+  ctx.textAlign='right';
+  ctx.fillText('最高  '+best, W-20, 34);
+
+  // チャージバー（大きく・長く・下部中央／往復するので注視して離す）
+  if(charging){
+    const bw=W*0.66, bh=26, bx=(W-bw)/2, by=H-48;
+    ctx.fillStyle='rgba(0,0,0,.5)';   ctx.fillRect(bx,by,bw,bh);
+    ctx.fillStyle=getCSS('--charge');  ctx.fillRect(bx,by,bw*charge,bh);
+    ctx.strokeStyle='rgba(255,255,255,.65)'; ctx.lineWidth=2; ctx.strokeRect(bx,by,bw,bh);
+    // 目盛り（強さの目安）
+    ctx.strokeStyle='rgba(255,255,255,.25)'; ctx.lineWidth=1;
+    for(let i=1;i<4;i++){ const gx=bx+bw*i/4;
+      ctx.beginPath(); ctx.moveTo(gx,by); ctx.lineTo(gx,by+bh); ctx.stroke(); }
+    ctx.fillStyle=getCSS('--ink'); ctx.textAlign='center';
+    ctx.font='14px system-ui,sans-serif';
+    ctx.fillText('強さ ── 離すと跳ぶ', W/2, by-8);
+  }
+
+  if(state==='dead'){
+    ctx.fillStyle='rgba(8,12,28,.72)'; ctx.fillRect(0,0,W,H);
+    ctx.fillStyle=getCSS('--ink'); ctx.textAlign='center';
+    ctx.font='42px "Hiragino Mincho ProN",serif';
+    ctx.fillText('ぽちゃん。', W/2, H/2-20);
+    ctx.font='18px "Hiragino Mincho ProN",serif';
+    ctx.fillText(score+' 枚わたった   ／   SPACE でもう一度', W/2, H/2+22);
+  }
+  if(state==='ready' && score===0 && !charging){
+    ctx.fillStyle=getCSS('--ink'); ctx.textAlign='center';
+    ctx.font='16px system-ui,sans-serif';
+    ctx.fillText('長押し → 離す', frog.x-camX, frog.y-44);
+  }
+}
+
+function loop(){ update(); render(); requestAnimationFrame(loop); }
+loop();
+</script>
+</body>
+</html>

@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+!DOCTYPE html>
 <html lang="ja">
 <head>
 <meta charset="UTF-8">
@@ -43,11 +43,11 @@ const G = 0.55;               // 重力
 const CHARGE_RATE = 0.022;    // チャージ速度（per frame, 往復）
 const VX_MIN = 3.2, VX_MAX = 9.5;   // チャージ0→1 の水平初速
 const VY_MIN = 9, VY_MAX = 16;      // チャージ0→1 の垂直初速
-
-let frog, lilies, camX, charge, chargeDir, charging, state, score, best=0, shake=0;
-
+ 
+let frog, lilies, camX, charge, chargeDir, charging, state, score, best=0, shake=0, popups;
+ 
 function rnd(a,b){ return a + Math.random()*(b-a); }
-
+ 
 // 蓮の葉を1枚生成（前の葉の右端から間隔をあけて）
 function makeLily(prevRight){
   const gap = rnd(70, 165);
@@ -55,17 +55,17 @@ function makeLily(prevRight){
   const x   = prevRight + gap;
   return { x, w, y: WATER_Y, sink:0 };
 }
-
+ 
 function reset(){
   lilies = [];
   // 最初の足場（広め・固定）
   lilies.push({ x: 60, w: 130, y: WATER_Y, sink:0 });
   for(let i=0;i<6;i++) lilies.push(makeLily(lilies[lilies.length-1].x + lilies[lilies.length-1].w));
   frog = { x: 120, y: WATER_Y, vx:0, vy:0, onLily:lilies[0], r:13, squash:0, dir:1 };
-  camX = 0; charge = 0; chargeDir = 1; charging = false; state='ready'; score = 0; shake=0;
+  camX = 0; charge = 0; chargeDir = 1; charging = false; state='ready'; score = 0; shake=0; popups=[];
 }
 reset();
-
+ 
 function press(){
   if(state==='dead'){ reset(); return; }
   if(state==='ready' && frog.onLily){ charging = true; charge = 0; chargeDir = 1; }
@@ -73,6 +73,7 @@ function press(){
 function release(){
   if(state==='ready' && charging && frog.onLily){
     const t = charge;                        // 0..1
+    frog.jumpFromX = frog.onLily.x;          // 離陸した葉（飛び越え判定の起点）
     frog.vx = VX_MIN + t*(VX_MAX-VX_MIN);
     frog.vy = -(VY_MIN + t*(VY_MAX-VY_MIN));
     frog.onLily = null;
@@ -81,12 +82,12 @@ function release(){
     frog.squash = -0.4;                      // 伸び
   }
 }
-
+ 
 addEventListener('keydown', e=>{ if(e.code==='Space'){ e.preventDefault(); if(!e.repeat) press(); }});
 addEventListener('keyup',   e=>{ if(e.code==='Space'){ e.preventDefault(); release(); }});
 cv.addEventListener('pointerdown', e=>{ e.preventDefault(); press(); });
 cv.addEventListener('pointerup',   e=>{ e.preventDefault(); release(); });
-
+ 
 function update(){
   if(charging){
     charge += CHARGE_RATE * chargeDir;       // 0↔1 を往復
@@ -94,13 +95,13 @@ function update(){
     if(charge <= 0){ charge = 0; chargeDir =  1; }
     frog.squash = 0.25 * charge;             // チャージで沈み込む
   }
-
+ 
   if(state==='air'){
     frog.x += frog.vx;
     frog.y += frog.vy;
     frog.vy += G;
     frog.squash *= 0.9;
-
+ 
     // 落下中のみ着地判定
     if(frog.vy > 0){
       for(const L of lilies){
@@ -109,8 +110,13 @@ function update(){
           frog.onLily = L; state='ready';
           frog.squash = 0.5;                 // 着地のつぶれ
           L.sink = 8;                        // 葉が少し沈む
-          score++; if(score>best) best=score;
-          shake = 4;
+          // 離陸葉から着地葉まで進んだ枚数（隣=1, 1枚飛ばし=2, …）
+          const jumped = lilies.filter(o => o.x > frog.jumpFromX && o.x < L.x).length;
+          const gained = jumped + 1;
+          score += gained; if(score>best) best=score;
+          const txt = gained>=3 ? (gained+'枚！') : '+'+gained;
+          popups.push({ x:L.x+L.w/2, y:L.y-26, text:txt, life:1, big:gained>=3 });
+          shake = 4 + jumped*2;
           break;
         }
       }
@@ -120,14 +126,17 @@ function update(){
       state='dead'; shake=10;
     }
   }
-
+ 
   // カメラはカエルを左1/3に置く
   const target = frog.x - W*0.33;
   camX += (target - camX) * 0.12;
   if(camX<0) camX=0;
-
+ 
   // 葉の沈み戻り
   for(const L of lilies) L.sink *= 0.85;
+  // 飛び越え演出の更新
+  for(const p of popups){ p.life -= 0.02; p.y -= 0.6; }
+  popups = popups.filter(p => p.life > 0);
   // 前方を画面外の先まで常に埋める（何枚飛び越えても枯渇しない）
   while(lilies[lilies.length-1].x < camX + W + 220){
     const last = lilies[lilies.length-1];
@@ -135,10 +144,10 @@ function update(){
   }
   // 画面外（左）の葉を掃除
   lilies = lilies.filter(L => L.x + L.w > camX - 40);
-
+ 
   if(shake>0) shake*=0.85;
 }
-
+ 
 function drawFrog(x,y){
   const sq = frog.squash;
   const w = frog.r*(1+sq), h = frog.r*(1-sq);
@@ -160,14 +169,14 @@ function drawFrog(x,y){
   ctx.arc( w*0.4,-h*1.5, 2,0,Math.PI*2); ctx.fill();
   ctx.restore();
 }
-
+ 
 function getCSS(v){ return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
-
+ 
 function render(){
   ctx.clearRect(0,0,W,H);
   const sx = (Math.random()-.5)*shake, sy=(Math.random()-.5)*shake;
   ctx.save(); ctx.translate(sx,sy);
-
+ 
   // 空
   const g = ctx.createLinearGradient(0,0,0,WATER_Y);
   g.addColorStop(0, getCSS('--sky-top'));
@@ -177,7 +186,7 @@ function render(){
   // 月
   ctx.fillStyle='rgba(255,245,220,.9)';
   ctx.beginPath(); ctx.arc(W-90,70,34,0,Math.PI*2); ctx.fill();
-
+ 
   // 水
   const wg = ctx.createLinearGradient(0,WATER_Y,0,H);
   wg.addColorStop(0, getCSS('--water'));
@@ -187,10 +196,10 @@ function render(){
   ctx.strokeStyle='rgba(255,255,255,.06)'; ctx.lineWidth=1;
   for(let i=0;i<4;i++){ const yy=WATER_Y+10+i*22;
     ctx.beginPath(); ctx.moveTo(0,yy); ctx.lineTo(W,yy); ctx.stroke(); }
-
+ 
   ctx.save();
   ctx.translate(-camX, 0);
-
+ 
   // 蓮の葉
   for(const L of lilies){
     const y = L.y + L.sink;
@@ -202,20 +211,31 @@ function render(){
     ctx.strokeStyle = getCSS('--lily-edge'); ctx.lineWidth=2;
     ctx.beginPath(); ctx.moveTo(L.x+L.w/2, y+2); ctx.lineTo(L.x+L.w/2+14, y-6); ctx.stroke();
   }
-
+ 
   // カエル
   drawFrog(frog.x, frog.y);
+ 
+  // 飛び越え演出（ワールド座標）
+  ctx.textAlign='center';
+  for(const p of popups){
+    ctx.globalAlpha = Math.max(0, p.life);
+    ctx.fillStyle = p.big ? getCSS('--charge') : getCSS('--ink');
+    ctx.font = (p.big ? 'bold 22px ' : '16px ') + '"Hiragino Mincho ProN",serif';
+    ctx.fillText(p.text, p.x, p.y);
+  }
+  ctx.globalAlpha = 1;
+ 
   ctx.restore();
   ctx.restore();
-
+ 
   // ── UI ──
   ctx.fillStyle=getCSS('--ink');
   ctx.font='20px "Hiragino Mincho ProN",serif';
   ctx.textAlign='left';
-  ctx.fillText('渡った数  '+score, 20, 34);
+  ctx.fillText('枚数  '+score, 20, 34);
   ctx.textAlign='right';
   ctx.fillText('最高  '+best, W-20, 34);
-
+ 
   // チャージバー（大きく・長く・下部中央／往復するので注視して離す）
   if(charging){
     const bw=W*0.66, bh=26, bx=(W-bw)/2, by=H-48;
@@ -230,14 +250,14 @@ function render(){
     ctx.font='14px system-ui,sans-serif';
     ctx.fillText('強さ ── 離すと跳ぶ', W/2, by-8);
   }
-
+ 
   if(state==='dead'){
     ctx.fillStyle='rgba(8,12,28,.72)'; ctx.fillRect(0,0,W,H);
     ctx.fillStyle=getCSS('--ink'); ctx.textAlign='center';
     ctx.font='42px "Hiragino Mincho ProN",serif';
     ctx.fillText('ぽちゃん。', W/2, H/2-20);
     ctx.font='18px "Hiragino Mincho ProN",serif';
-    ctx.fillText(score+' 枚わたった   ／   SPACE でもう一度', W/2, H/2+22);
+    ctx.fillText(score+' 枚   ／   SPACE でもう一度', W/2, H/2+22);
   }
   if(state==='ready' && score===0 && !charging){
     ctx.fillStyle=getCSS('--ink'); ctx.textAlign='center';
@@ -245,7 +265,7 @@ function render(){
     ctx.fillText('長押し → 離す', frog.x-camX, frog.y-44);
   }
 }
-
+ 
 function loop(){ update(); render(); requestAnimationFrame(loop); }
 loop();
 </script>
